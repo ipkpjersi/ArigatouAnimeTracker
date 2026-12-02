@@ -127,9 +127,11 @@
                 console.log('Error removing anime. Please try again: ' + error);
             });
         }
-        function swapAndSubmitSortOrder(animeId, direction) {
+        function swapAndSubmitSortOrder(button, direction, event) {
             event.preventDefault(); // Prevent default form submission
-            const currentRow = document.getElementById(`row-${animeId}`);
+            // Use the clicked button's own row. Looking it up by row id broke past page 1, because the row ids count
+            // across all pages while the button only knew its position on the current page.
+            const currentRow = button.closest('tr');
             const adjacentRow = direction === 'up' ? currentRow.previousElementSibling : currentRow.nextElementSibling;
             const currentSortOrderInput = currentRow.querySelector('[name="sort_order[]"]');
             // If there's an adjacent row with a sort_order input, swap values
@@ -268,9 +270,9 @@
                             <div style="display: flex; align-items: center;">
                                 <input type="number" min="1" name="sort_order[]" value="${data}" class="border rounded-sm w-24 py-2 px-3 dark:bg-gray-800">
                                 <!-- Up Arrow -->
-                                <button onclick="swapAndSubmitSortOrder(${meta.row + 1}, 'up')" class="ml-2 text-gray-600 hover:text-gray-800">⬆️</button>
+                                <button onclick="swapAndSubmitSortOrder(this, 'up', event)" class="ml-2 text-gray-600 hover:text-gray-800">⬆️</button>
                                 <!-- Down Arrow -->
-                                <button onclick="swapAndSubmitSortOrder(${meta.row + 1}, 'down')" class="ml-2 text-gray-600 hover:text-gray-800">⬇️</button>
+                                <button onclick="swapAndSubmitSortOrder(this, 'down', event)" class="ml-2 text-gray-600 hover:text-gray-800">⬇️</button>
                             </div>
                         `;
                     }
