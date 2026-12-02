@@ -986,7 +986,9 @@ class AnimeController extends Controller
                 ]);
         }
 
-        return redirect()->back()->with('message', 'Changes saved successfully!');
+        // The page posts its current query string (status, showallanime, page, size, search) along with the form,
+        // so pass it back through to return to the same filters and table page after saving.
+        return redirect()->route('user.anime.list.v2', ['username' => $username] + $request->query())->with('message', 'Changes saved successfully!');
     }
 
     public function updateAnimeStatus(Request $request, $username)

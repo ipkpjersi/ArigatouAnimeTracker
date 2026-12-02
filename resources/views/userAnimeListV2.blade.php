@@ -28,7 +28,8 @@
                     </div>
                 </div>
                 <div class="p-6 text-gray-900 dark:text-gray-100">
-                    <form action="{{ route('user.anime.update.v2', ['username' => $username]) }}" method="POST">
+                    {{-- The query string (status, showallanime, page, size, search) is kept in step with the table by saveTableStateToUrl() --}}
+                    <form id="userAnimeListV2Form" action="{{ route('user.anime.update.v2', ['username' => $username] + request()->query()) }}" method="POST">
                         @csrf
                         <table id="userAnimeTable" class="min-w-full">
                             <thead>
@@ -72,7 +73,7 @@
                         @endif
                     </form>
                     @if (auth()->user() != null && strtolower(auth()->user()->username) === strtolower($username))
-                        <form action="{{ route('user.anime.list.v2', ['username' => $username] + request()->query()) }}" method="GET" class="mb-3 mt-4">
+                        <form id="showAllAnimeForm" action="{{ route('user.anime.list.v2', ['username' => $username] + request()->query()) }}" method="GET" class="mb-3 mt-4">
                             @foreach(request()->except('showallanime') as $key => $value)
                                 <input type="hidden" name="{{ $key }}" value="{{ $value }}">
                             @endforeach
@@ -337,6 +338,85 @@
             if (statusParam !== null && statusParam !== "") {
                 customUrl.searchParams.set('status', statusParam);
             }
+
+            // The table's page, page size and search are kept in the page URL (status and showallanime already are),
+            // so they survive Save Changes, the sort arrows, deleting an anime and the table being rebuilt on resize.
+            const tableStateParams = ['page', 'size', 'search'];
+            const allowedPageSizes = [10, 25, 50, 100]; // DataTables' default page size menu
+            const defaultPageSize = 10;
+
+            function getTableStateFromUrl() {
+                const params = new URLSearchParams(window.location.search);
+                const size = parseInt(params.get('size'), 10);
+                const pageLength = allowedPageSizes.includes(size) ? size : defaultPageSize;
+                const page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+
+                return {
+                    pageLength: pageLength,
+                    displayStart: (page - 1) * pageLength,
+                    search: params.get('search') ?? '',
+                };
+            }
+
+            function saveTableStateToUrl(dataTable) {
+                const info = dataTable.page.info();
+                const search = dataTable.search();
+                const url = new URL(window.location.href);
+
+                // Leave out values that are already the default to keep the URL short
+                if (info.page > 0) {
+                    url.searchParams.set('page', info.page + 1);
+                } else {
+                    url.searchParams.delete('page');
+                }
+                if (info.length !== defaultPageSize) {
+                    url.searchParams.set('size', info.length);
+                } else {
+                    url.searchParams.delete('size');
+                }
+                if (search !== '') {
+                    url.searchParams.set('search', search);
+                } else {
+                    url.searchParams.delete('search');
+                }
+                history.replaceState(null, '', url);
+
+                // Save Changes and the sort arrows post with the same query string, so the controller redirects back to it
+                const form = document.getElementById('userAnimeListV2Form');
+                if (form) {
+                    const formAction = new URL(form.action);
+                    formAction.search = url.search;
+                    form.action = formAction.toString();
+                }
+
+                // The Show All Anime form carries the query string in hidden inputs rendered at page load, so keep the
+                // table ones current. page is dropped since showing more or fewer anime should start from page 1.
+                const showAllForm = document.getElementById('showAllAnimeForm');
+                if (showAllForm) {
+                    tableStateParams.forEach(function(param) {
+                        let input = showAllForm.querySelector(`input[type="hidden"][name="${param}"]`);
+                        const value = param === 'page' ? null : url.searchParams.get(param);
+                        if (value === null) {
+                            input?.remove();
+                            return;
+                        }
+                        if (!input) {
+                            input = document.createElement('input');
+                            input.type = 'hidden';
+                            input.name = param;
+                            showAllForm.prepend(input);
+                        }
+                        input.value = value;
+                    });
+                }
+            }
+
+            function resetTableState() {
+                const url = new URL(window.location.href);
+                tableStateParams.forEach(param => url.searchParams.delete(param));
+                window.location.href = url.toString();
+            }
+
             function initDataTable(scrollWidth) {
                 let colReorder = [];
                 let order = [];
@@ -381,14 +461,20 @@
                         }
                     }
                 }
+                let tableState = getTableStateFromUrl();
                 let dtConfig = {
                     processing: true,
                     serverSide: true,
                     order: order,
                     ajax: customUrl.toString(),
                     columns: columns,
+                    pageLength: tableState.pageLength,
+                    displayStart: tableState.displayStart,
+                    search: { search: tableState.search },
                     initComplete: function() {
-                        let resetBtn = $('<button type="button" id="resetFilters" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-sm mr-4" onclick="location.reload()">Reset Filters</button>');
+                        // A plain reload would now restore the page, size and search from the URL, so drop them instead
+                        let resetBtn = $('<button type="button" id="resetFilters" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-sm mr-4">Reset Filters</button>');
+                        resetBtn.on('click', resetTableState);
                         $('#userAnimeTable_filter').prepend(resetBtn);
                     },
                     scrollX: scrollWidth,
@@ -481,6 +567,14 @@
 
                 // Update index on draw callback so the number in list is always shown when enabled
                 dataTable.on('draw', function() {
+                    // If the page from the URL no longer exists (e.g. rows left a status filter after saving), go to the last page
+                    let info = dataTable.page.info();
+                    if (info.pages > 0 && info.page >= info.pages) {
+                        dataTable.page('last').draw('page');
+                        return;
+                    }
+                    saveTableStateToUrl(dataTable);
+
                     if ("{{ $show_anime_list_number }}" == "1") {
                         dataTable.rows().every(function(rowIdx, tableLoop, rowLoop) {
                             this.nodes().to$().find('td:first').html(this.index() + 1);
