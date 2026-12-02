@@ -28,8 +28,11 @@
                     </div>
                 </div>
                 <div class="p-6 text-gray-900 dark:text-gray-100">
-                    <form action="{{ route('user.anime.update', ['username' => $username]) }}" method="POST">
+                    {{-- Carry the current query string (status, page, size, showallanime, etc.) so the list is redisplayed with the same filters after saving --}}
+                    <form id="userAnimeListForm" action="{{ route('user.anime.update', ['username' => $username] + request()->except('redirectBack')) }}" method="POST">
                         @csrf
+                        {{-- Only edited rows are posted, so a single row must not be mistaken for the anime detail page --}}
+                        <input type="hidden" name="from_list_page" value="1">
                         <div class="overflow-x-auto double-scroll">
                             <table class="min-w-full">
                                 <thead>
@@ -151,8 +154,8 @@
                                             </td>
                                             @if (auth()->user() != null && strtolower(auth()->user()->username) === strtolower($username))
                                                 <td class="py-2 px-4 border-b border-gray-200">
-                                                    <div class="flex items-center desktop-only">
-                                                        <input type="number" min="1" name="sort_order[]" value="{{ $anime->pivot->sort_order }}" class="border rounded-sm w-24 py-2 px-3 dark:bg-gray-800">
+                                                    <div class="flex items-center">
+                                                        <input type="number" min="1" name="sort_order[]" value="{{ $anime->pivot->sort_order }}" class="border rounded-sm w-24 py-2 px-3 dark:bg-gray-800 desktop-only">
                                                         <!-- Up Arrow -->
                                                         <button onclick="swapAndSubmitSortOrder({{ (($userAnime->currentPage() - 1) * $userAnime->perPage()) + $loop->iteration }}, 'up')" class="ml-2 text-gray-600 hover:text-gray-800">
                                                             ⬆️
@@ -251,8 +254,8 @@
                                             </td>
                                             @if (auth()->user() != null && strtolower(auth()->user()->username) === strtolower($username))
                                                 <td class="py-2 px-4 border-b border-gray-200">
-                                                    <div class="flex items-center mobile-only">
-                                                        <input type="number" min="1" name="sort_order[]" value="{{ $anime->pivot->sort_order }}" class="border rounded-sm w-24 py-2 px-3 dark:bg-gray-800">
+                                                    <div class="flex items-center">
+                                                        <input type="number" min="1" name="sort_order[]" value="{{ $anime->pivot->sort_order }}" class="border rounded-sm w-24 py-2 px-3 dark:bg-gray-800 mobile-only">
                                                         <!-- Up Arrow -->
                                                         <button onclick="swapAndSubmitSortOrder({{ (($userAnime->currentPage() - 1) * $userAnime->perPage()) + $loop->iteration }}, 'up')" class="ml-2 text-gray-600 hover:text-gray-800">
                                                             ⬆️
@@ -383,6 +386,36 @@
             //Re-run when the window is resized
             $(window).resize(function() {
                 toggleHiddenInputs();
+            });
+            //Re-enable the unchanged rows disabled on submit if the page is restored from the back/forward cache
+            window.addEventListener('pageshow', function() {
+                toggleHiddenInputs();
+            });
+
+            //Only post the rows that were edited. Every row posts 6 fields and PHP silently drops POST fields past
+            //max_input_vars (default 1000), so posting a whole large page cut off the row around #167 and saved it
+            //with a blank sort order and notes. Unchanged rows are disabled here so they are left out of the request.
+            $('#userAnimeListForm').on('submit', function() {
+                const isDesktop = window.matchMedia("(min-width: 768px)").matches;
+                const tbody = document.getElementById(isDesktop ? 'desktop-tbody' : 'mobile-tbody');
+
+                tbody.querySelectorAll('tr').forEach(function(row) {
+                    const fields = row.querySelectorAll('input[name], select[name], textarea[name]');
+                    const changed = Array.from(fields).some(function(field) {
+                        if (field.tagName === 'SELECT') {
+                            //With no pre-selected option the browser shows the first one, so treat that as the initial value
+                            const initialOption = Array.from(field.options).find(option => option.defaultSelected) ?? field.options[0];
+                            return field.value !== (initialOption ? initialOption.value : '');
+                        }
+                        return field.value !== field.defaultValue;
+                    });
+
+                    if (!changed) {
+                        fields.forEach(function(field) {
+                            field.disabled = true;
+                        });
+                    }
+                });
             });
 
             // Initialize drag-drop functionality
@@ -555,6 +588,12 @@
                 _token: '{{ csrf_token() }}'
             })
             .then(function(response) {
+                // The server now has these sort orders, so don't count them as unsaved edits on the next Save Changes
+                const completedStatusId = getCompletedStatusId();
+                document.querySelectorAll(`tr[data-watch-status="${completedStatusId}"] [name="sort_order[]"]`).forEach(function(input) {
+                    input.defaultValue = input.value;
+                });
+
                 // Success - show brief success message
                 if (saveBtn) {
                     saveBtn.textContent = 'Saved!';

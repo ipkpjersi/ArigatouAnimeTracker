@@ -866,8 +866,23 @@ class AnimeController extends Controller
         $user = User::where('username', $username)->firstOrFail();
 
         if ($request->has('anime_ids') && is_array($request->anime_ids)) {
-            // Is the user updating from the anime detail page (or possibly from the list page if their list has only one entry)?
-            $updatingFromAnimeDetailPage = count($request->anime_ids) === 1;
+            // PHP silently drops POST fields past max_input_vars, which leaves the per-row arrays shorter than anime_ids.
+            // Saving that would blank out the missing fields (sort order, notes, etc.), so refuse the whole save instead.
+            $rowCount = count($request->anime_ids);
+            foreach (['watch_status_id', 'progress', 'score', 'sort_order', 'notes', 'display_in_list', 'show_anime_notes_publicly'] as $field) {
+                $values = $request->input($field);
+                if (is_array($values) && count($values) < $rowCount) {
+                    $message = 'Too many rows were changed to save at once, so nothing was saved. Please save fewer changes at a time.';
+                    if ($redirectBack) {
+                        return redirect()->back()->with('popup', $message);
+                    }
+
+                    return redirect()->route('user.anime.list', ['username' => $username] + $request->query())->with('message', $message);
+                }
+            }
+            // Is the user updating from the anime detail page? The list page only posts its edited rows, so it can also
+            // post a single row, but it flags itself with from_list_page.
+            $updatingFromAnimeDetailPage = $rowCount === 1 && ! $request->boolean('from_list_page');
             if ($updatingFromAnimeDetailPage) {
                 $animeId = $request->anime_ids[0];
                 $sortOrder = $request->sort_order[0] ?? null;
@@ -932,7 +947,9 @@ class AnimeController extends Controller
             return redirect()->back()->with('popup', 'Your anime list has been updated!');
         }
 
-        return redirect()->route('user.anime.list', ['username' => $username])->with('message', 'Your anime list has been updated!');
+        // The list page posts its current query string (status, page, size, showallanime, etc.) along with the form,
+        // so pass it back through to keep the user's filters after saving.
+        return redirect()->route('user.anime.list', ['username' => $username] + $request->query())->with('message', 'Your anime list has been updated!');
     }
 
     /**
